@@ -13,7 +13,7 @@
       <img class="settings-mark" src="icons/icon128.png" alt="" />
       <div>
         <h1>Cài đặt Support Assistant</h1>
-        <p>Cấu hình OpenAI và Jira cho workspace nội bộ.</p>
+        <p>Chọn OpenAI hoặc Claude để tóm tắt, cùng cấu hình Jira cho workspace nội bộ.</p>
       </div>
     </header>
 
@@ -21,31 +21,58 @@
       <div class="security-symbol" aria-hidden="true">!</div>
       <div>
         <strong id="securityHeading">Credential chỉ phù hợp cho thử nghiệm nội bộ</strong>
-        <p>API key được lưu trong browser profile, không phải secret vault. Gói ChatGPT không bao gồm API billing. Hãy dùng key có hạn mức thấp và có thể thu hồi.</p>
+        <p>API key được lưu trong browser profile, không phải secret vault. Gói ChatGPT/Claude không bao gồm API billing. Hãy dùng key riêng có hạn mức thấp và có thể thu hồi.</p>
       </div>
     </aside>
 
-    <section class="settings-card" aria-labelledby="openaiHeading">
+    <section class="settings-card" aria-labelledby="aiHeading">
       <div class="settings-card-header">
         <div>
-          <h2 id="openaiHeading">OpenAI API</h2>
+          <h2 id="aiHeading">AI tóm tắt</h2>
           <p>Dùng để tóm tắt hội thoại và tạo bản nháp trả lời.</p>
         </div>
         <span class="provider-badge">AI provider</span>
       </div>
       <div class="settings-grid">
         <div class="field full">
-          <label for="openaiApiKey">API Key</label>
-          <span class="secret-field">
-            <input type="password" id="openaiApiKey" placeholder="sk-..." autocomplete="off" spellcheck="false" />
-            <button class="secret-toggle" type="button" data-target="openaiApiKey" aria-label="Hiện API Key">Hiện</button>
-          </span>
-          <span class="hint">Nên dùng OpenAI project riêng với usage limit phù hợp.</span>
+          <label for="aiProvider">Nhà cung cấp</label>
+          <select id="aiProvider">
+            <option value="openai">OpenAI</option>
+            <option value="claude">Claude (Anthropic)</option>
+          </select>
+          <span class="hint">Chỉ provider đang chọn được dùng khi tóm tắt hoặc soạn trả lời.</span>
         </div>
-        <div class="field full">
-          <label for="openaiModel">Model</label>
-          <input type="text" id="openaiModel" placeholder="gpt-5-mini" autocomplete="off" spellcheck="false" />
-          <span class="hint">Mặc định dùng gpt-5-mini. Có thể đổi model mà không thay đổi dữ liệu extension.</span>
+
+        <div class="provider-settings full" id="openaiSettings" data-provider="openai">
+          <div class="field">
+            <label for="openaiApiKey">OpenAI API Key</label>
+            <span class="secret-field">
+              <input type="password" id="openaiApiKey" placeholder="sk-..." autocomplete="off" spellcheck="false" />
+              <button class="secret-toggle" type="button" data-target="openaiApiKey" aria-label="Hiện OpenAI API Key">Hiện</button>
+            </span>
+            <span class="hint">Dùng OpenAI project riêng với usage limit phù hợp.</span>
+          </div>
+          <div class="field">
+            <label for="openaiModel">OpenAI model</label>
+            <select id="openaiModel"></select>
+            <span class="hint">GPT-6.1 Terra cân bằng chất lượng và tốc độ cho support.</span>
+          </div>
+        </div>
+
+        <div class="provider-settings full" id="claudeSettings" data-provider="claude" hidden>
+          <div class="field">
+            <label for="claudeApiKey">Claude API Key</label>
+            <span class="secret-field">
+              <input type="password" id="claudeApiKey" placeholder="sk-ant-..." autocomplete="off" spellcheck="false" />
+              <button class="secret-toggle" type="button" data-target="claudeApiKey" aria-label="Hiện Claude API Key">Hiện</button>
+            </span>
+            <span class="hint">Chỉ dùng trực tiếp trong môi trường nội bộ; production nên gọi qua backend proxy.</span>
+          </div>
+          <div class="field">
+            <label for="claudeModel">Claude model</label>
+            <select id="claudeModel"></select>
+            <span class="hint">Claude Sonnet 5.5 cân bằng chất lượng và tốc độ cho support.</span>
+          </div>
         </div>
       </div>
     </section>

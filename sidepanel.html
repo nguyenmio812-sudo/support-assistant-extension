@@ -26,8 +26,11 @@
           Tóm tắt
         </button>
         <button class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-issues" data-tab="issues">
-          Issue
+          Crisp Issue
           <span class="tab-count" id="issuesCount" aria-label="Số issue đang xử lý">0</span>
+        </button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-customers" data-tab="customers">
+          Follow up khách <span class="tab-count" id="customersCount" aria-label="Số khách đang follow up">0</span>
         </button>
       </nav>
     </div>
@@ -109,8 +112,8 @@
 
     <section class="panel" id="panel-issues" role="tabpanel" aria-hidden="true">
       <div class="panel-heading">
-        <h2>Theo dõi issue</h2>
-        <p>Kết nối conversation Crisp với Jira và theo dõi việc báo lại khách.</p>
+        <h2>Crisp Issue</h2>
+        <p>Theo dõi lỗi, liên kết Jira và việc báo lại khách.</p>
       </div>
 
       <div class="notice" id="issuesNotice" role="status" aria-live="polite"></div>
@@ -152,6 +155,10 @@
             <input type="text" id="manualJiraLink" placeholder="https://yourteam.atlassian.net/browse/SUP-123" />
           </label>
           <p class="helper-text">Tiêu đề được lấy từ Jira trước, sau đó từ tab Crisp đang mở.</p>
+          <label class="field" for="manualNote">
+            <span class="field-label">Note cho issue</span>
+            <textarea id="manualNote" maxlength="2000" rows="3" placeholder="Thông tin về lỗi đang theo dõi..."></textarea>
+          </label>
           <div class="form-actions">
             <button class="primary" id="manualSaveBtn" type="button">Lưu issue</button>
             <button class="secondary" id="manualCancelBtn" type="button">Hủy</button>
@@ -163,12 +170,62 @@
         <input type="text" id="keywordSearchInput" aria-label="Tìm issue Jira" placeholder="Tìm issue Jira theo từ khóa" />
         <button class="secondary" id="keywordSearchBtn" type="button">Tìm</button>
       </div>
-
       <div id="issuesList"></div>
+    </section>
+
+    <section class="panel" id="panel-customers" role="tabpanel" aria-hidden="true">
+      <div class="panel-heading">
+        <h2>Follow up khách</h2>
+        <p>Hỏi thăm khách, ghi note và đặt giờ nhắc.</p>
+      </div>
+      <div class="notice" id="customersNotice" role="status" aria-live="polite"></div>
+      <div class="reminder-settings">
+        <span id="desktopReminderStatus" role="status">Đang kiểm tra thông báo...</span>
+        <button class="secondary compact-action" id="enableRemindersBtn" type="button">Bật nhắc desktop</button>
+      </div>
+      <div class="issue-toolbar">
+        <button class="primary" id="customerCurrentBtn" type="button">Thêm khách từ tab hiện tại</button>
+        <button class="secondary" id="customerManualBtn" type="button">Thêm link khách</button>
+      </div>
+      <section class="surface subpanel" id="customerForm" style="display:none" aria-labelledby="customerFormHeading">
+        <h3 id="customerFormHeading">Thêm khách cần hỏi thăm</h3>
+        <div class="form-grid">
+          <label class="field" for="customerLink"><span class="field-label">Link hội thoại Crisp</span><input id="customerLink" type="text" placeholder="https://app.crisp.chat/website/..." /></label>
+          <label class="field" for="customerTitle"><span class="field-label">Tên khách / Tiêu đề</span><input id="customerTitle" type="text" maxlength="500" placeholder="Khách cần hỏi thăm" /></label>
+          <label class="field" for="customerNote"><span class="field-label">Note cho link follow</span><textarea id="customerNote" maxlength="2000" rows="3" placeholder="Nội dung cần hỏi thăm, thông tin đang chờ..."></textarea></label>
+          <label class="field" for="customerDue"><span class="field-label">Nhắc vào (tùy chọn)</span><input id="customerDue" type="datetime-local" /></label>
+          <p class="helper-text follow-timezone"></p>
+          <div class="form-actions">
+            <button class="primary" id="customerSaveBtn" type="button">Lưu khách follow up</button>
+            <button class="secondary" id="customerCancelBtn" type="button">Hủy</button>
+          </div>
+        </div>
+      </section>
+      <section class="surface subpanel" id="followUpEditor" style="display:none" aria-labelledby="followUpEditorHeading">
+        <h3 id="followUpEditorHeading">Note và lịch follow up</h3>
+        <p id="followUpEditorTitle" class="helper-text"></p>
+        <div class="form-grid">
+          <label class="field" for="followUpNote"><span class="field-label">Note cho link follow</span><textarea id="followUpNote" maxlength="2000" rows="3" placeholder="Việc cần follow up..."></textarea></label>
+          <label class="field" for="followUpDue"><span class="field-label">Nhắc vào (để trống nếu chỉ lưu note)</span><input id="followUpDue" type="datetime-local" /></label>
+          <p class="helper-text follow-timezone"></p>
+          <div class="form-actions">
+            <button class="secondary" id="followUpHourBtn" type="button">Sau 1 giờ</button>
+            <button class="secondary" id="followUpTomorrowBtn" type="button">Mai 09:00</button>
+          </div>
+          <div class="form-actions">
+            <button class="primary" id="followUpSaveBtn" type="button">Lưu note và lịch</button>
+            <button class="secondary" id="followUpNoteOnlyBtn" type="button">Chỉ lưu note</button>
+            <button class="secondary" id="followUpCloseBtn" type="button">Đóng</button>
+          </div>
+        </div>
+      </section>
+
+      <div id="customersList"></div>
     </section>
   </main>
 
   <script src="common.js"></script>
+  <script src="follow-up.js"></script>
   <script src="sidepanel.js"></script>
 </body>
 </html>

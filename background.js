@@ -1,8 +1,8 @@
 // background.js — MV3 service worker.
-// Đây là nơi DUY NHẤT gọi ra API bên ngoài (OpenAI / Jira).
+// Đây là nơi DUY NHẤT gọi ra API bên ngoài (OpenAI / Claude / Jira).
 // Token/API key được đọc từ chrome.storage (cấu hình ở options.html).
 //
-// KHUYẾN NGHỊ PRODUCTION: đừng gọi thẳng OpenAI/Jira API bằng key cá nhân
+// KHUYẾN NGHỊ PRODUCTION: đừng gọi thẳng AI/Jira API bằng key cá nhân
 // lưu trong extension — hãy dựng 1 backend proxy nội bộ (xem PROPOSAL.md
 // mục 5) để: (1) không lộ key trong extension, (2) dùng chung issue-tracking
 // giữa nhiều agent, (3) tránh rate-limit khi nhiều agent cùng poll Jira.
@@ -15,9 +15,28 @@ chrome.sidePanel
   ?.setPanelBehavior({ openPanelOnActionClick: true })
   .catch((err) => console.error("setPanelBehavior lỗi:", err));
 
-importScripts("common.js");
+importScripts("common.js", "ai-provider.js", "issue-store.js", "reminders.js");
+const issueStore = createIssueStore(chrome, SupportAssistantCommon);
+const reminders = createReminders(chrome, issueStore, SupportAssistantCommon);
+const reconcileReminders = () => reminders.reconcile().catch((error) => console.error("Reminder:", error));
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if ([reminders.NEXT, reminders.WATCHDOG].includes(alarm.name)) reconcileReminders();
+});
+chrome.runtime.onStartup.addListener(reconcileReminders);
+chrome.runtime.onInstalled.addListener(reconcileReminders);
+let notificationClickListenerRegistered = false;
+function registerNotificationClicks() {
+  if (notificationClickListenerRegistered || !chrome.notifications?.onClicked) return;
+  chrome.notifications.onClicked.addListener((id) => {
+    if (id.startsWith("follow-up:")) reminders.openNotification(id).catch(console.error);
+  });
+  notificationClickListenerRegistered = true;
+}
+chrome.permissions.onAdded.addListener(() => { registerNotificationClicks(); reconcileReminders(); });
+chrome.permissions.onRemoved.addListener(reconcileReminders);
+registerNotificationClicks();
+reconcileReminders();
 const {
-  DEFAULT_OPENAI_MODEL,
   cleanText,
   extractJiraIssueKey,
   normalizeJiraBaseUrl,
@@ -28,7 +47,10 @@ const {
   validateSummary,
 } = SupportAssistantCommon;
 
-const CONFIG_FIELDS = ["openaiApiKey", "openaiModel", "jiraBaseUrl", "jiraEmail", "jiraApiToken", "jiraProjectKey"];
+const CONFIG_FIELDS = [
+  "aiProvider", "openaiApiKey", "openaiModel", "claudeApiKey", "claudeModel",
+  "jiraBaseUrl", "jiraEmail", "jiraApiToken", "jiraProjectKey",
+];
 const REQUEST_TIMEOUT_MS = 20_000;
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -51,7 +73,7 @@ async function migrateLegacyConfig() {
     if (!local[field] && legacy[field]) migrated[field] = legacy[field];
   });
   if (Object.keys(migrated).length) await chrome.storage.local.set(migrated);
-  // Người dùng đã chuyển khỏi Claude; xoá credential cũ khỏi vùng Chrome Sync.
+  // Credential chỉ được dùng ở storage.local; xoá bản legacy khỏi Chrome Sync.
   await chrome.storage.sync.remove(legacyFields);
 }
 
@@ -60,6 +82,12 @@ migrateLegacyConfig().catch(() => {});
 
 async function handleMessage(message) {
   if (!message || typeof message.type !== "string") return { error: "Message không hợp lệ." };
+  if (["GET_ISSUES", "ADD_ISSUE", "PATCH_ISSUES", "SET_FOLLOW_UP"].includes(message.type)) {
+    const data = await issueStore.command(message);
+    if (message.type !== "GET_ISSUES") await reminders.reconcile();
+    return { data };
+  }
+  if (message.type === "REMINDERS_CHANGED") { await reminders.reconcile(); return { data: true }; }
   const cfg = await chrome.storage.local.get(CONFIG_FIELDS);
 
   switch (message.type) {
@@ -107,42 +135,11 @@ async function readApiError(response, serviceName) {
   throw new Error(`${serviceName} lỗi ${response.status}: ${known || "request thất bại"}.`);
 }
 
-function extractOpenAIText(data) {
-  if (typeof data?.output_text === "string") return data.output_text;
-  return (data?.output || [])
-    .flatMap((item) => item?.content || [])
-    .filter((part) => part?.type === "output_text" && typeof part.text === "string")
-    .map((part) => part.text)
-    .join("\n");
-}
-
-async function callOpenAI(cfg, instructions, input, jsonSchema = null) {
-  if (!cfg.openaiApiKey) throw new Error("Chưa cấu hình OpenAI API key (vào trang Cài đặt).");
-
-  const body = {
-    model: cleanText(cfg.openaiModel, 100) || DEFAULT_OPENAI_MODEL,
-    max_output_tokens: 1200,
-    instructions,
-    input,
-  };
-  if (jsonSchema) {
-    body.text = { format: { type: "json_schema", name: "support_summary", strict: true, schema: jsonSchema } };
-  }
-
-  const res = await fetchWithTimeout("https://api.openai.com/v1/responses", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${cfg.openaiApiKey}`,
-    },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) await readApiError(res, "OpenAI API");
-  const data = await res.json();
-  const text = extractOpenAIText(data).trim();
-  if (!text) throw new Error("OpenAI API không trả về nội dung.");
-  return text;
-}
+const { callAI } = SupportAssistantAI.createAIClient({
+  fetchWithTimeout,
+  readApiError,
+  common: SupportAssistantCommon,
+});
 
 async function summarizeConversation(payload, cfg) {
   const { conversation, lang, replyLang } = payload;
@@ -161,7 +158,7 @@ async function summarizeConversation(payload, cfg) {
       tags: { type: "array", minItems: 1, maxItems: 4, items: { type: "string", minLength: 1, maxLength: 40 } },
     },
   };
-  const raw = await callOpenAI(cfg, systemPrompt, userPrompt, schema);
+  const raw = await callAI(cfg, systemPrompt, userPrompt, schema);
   const parsed = validateSummary(JSON.parse(raw));
   parsed.replyLang = ["vi", "en"].includes(replyLang) ? replyLang : "en";
   return parsed;
@@ -172,7 +169,7 @@ async function draftReply(data, cfg) {
   if (data.agentHint) {
     systemPrompt += `\nLưu ý bổ sung từ agent, PHẢI đưa vào câu trả lời: ${data.agentHint}`;
   }
-  const reply = await callOpenAI(cfg, systemPrompt, cleanText(data.summary, 4000));
+  const reply = await callAI(cfg, systemPrompt, cleanText(data.summary, 4000));
   return { reply: cleanText(reply, 6000) };
 }
 

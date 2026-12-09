@@ -1,11 +1,11 @@
 {
   "name": "support-assistant-extension",
-  "version": "0.15.0",
+  "version": "0.18.0",
   "private": true,
   "scripts": {
-    "check": "node --check background.js && node --check common.js && node --check content.js && node --check options.js && node --check sidepanel.js && node -e \"JSON.parse(require('fs').readFileSync('manifest.json','utf8'))\"",
+    "check": "node --check background.js && node --check common.js && node --check ai-provider.js && node --check content.js && node --check options.js && node --check sidepanel.js && node --check issue-store.js && node --check reminders.js && node --check follow-up.js && node -e \"JSON.parse(require('fs').readFileSync('manifest.json','utf8'))\"",
     "security:check": "node scripts/security-check.js",
-    "test": "node --test"
+    "test": "node --test test/*.test.js"
   },
   "engines": {
     "node": ">=20"

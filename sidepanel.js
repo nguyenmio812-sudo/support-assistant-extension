@@ -9,6 +9,88 @@ const {
 } = SupportAssistantCommon;
 
 const CRISP_HOST_PERMISSION = "https://*.crisp.chat/*";
+const issueSnapshots = new WeakMap();
+const followTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+let editingFollowUpId = null;
+let issuesRenderGeneration = 0;
+document.querySelectorAll(".follow-timezone").forEach((el) => { el.textContent = `Giờ địa phương: ${followTimeZone}. Khi browser đóng, sẽ nhắc bù lúc mở lại.`; });
+async function refreshReminderPermission() {
+  const permission = await chrome.permissions.contains({ permissions: ["notifications"] });
+  const { desktopReminders } = await chrome.storage.local.get("desktopReminders");
+  const enabled = permission && desktopReminders === true;
+  document.getElementById("desktopReminderStatus").textContent = enabled ? "Nhắc desktop đang bật" : "Nhắc desktop đang tắt. Lịch vẫn hiển thị trong danh sách.";
+  document.getElementById("enableRemindersBtn").textContent = enabled ? "Tắt nhắc desktop" : "Bật nhắc desktop";
+  document.getElementById("enableRemindersBtn").dataset.enabled = String(enabled);
+  return enabled;
+}
+document.getElementById("enableRemindersBtn").addEventListener("click", async (event) => {
+  const enabled = event.currentTarget.dataset.enabled === "true";
+  const granted = enabled || await chrome.permissions.request({ permissions: ["notifications"] });
+  if (!granted) { await refreshReminderPermission(); return; }
+  await chrome.storage.local.set({ desktopReminders: !enabled });
+  await issueCommand("REMINDERS_CHANGED");
+  await refreshReminderPermission();
+});
+async function scheduleFollowUp(id, value, note) {
+  return issueCommand("SET_FOLLOW_UP", { id, action: "schedule", dueAt: SupportFollowUp.parseLocalInput(value), timeZone: followTimeZone, note });
+}
+async function openFollowUpEditor(issue) {
+  editingFollowUpId = issue.id;
+  document.getElementById("followUpEditorTitle").textContent = issue.title;
+  document.getElementById("followUpNote").value = issue.note || "";
+  document.getElementById("followUpDue").value = issue.followUp && ["scheduled", "due"].includes(issue.followUp.state) ? SupportFollowUp.localInput(issue.followUp.dueAt) : "";
+  const editor = document.getElementById("followUpEditor");
+  editor.style.display = "block";
+  editor.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  document.getElementById("followUpNote").focus();
+}
+document.getElementById("followUpHourBtn").addEventListener("click", () => { document.getElementById("followUpDue").value = SupportFollowUp.localInput(Date.now() + 3_600_000); });
+document.getElementById("followUpTomorrowBtn").addEventListener("click", () => {
+  const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1); tomorrow.setHours(9, 0, 0, 0);
+  document.getElementById("followUpDue").value = SupportFollowUp.localInput(tomorrow.getTime());
+});
+document.getElementById("followUpCloseBtn").addEventListener("click", () => { document.getElementById("followUpEditor").style.display = "none"; editingFollowUpId = null; });
+document.getElementById("followUpSaveBtn").addEventListener("click", async (event) => {
+  const btn = event.currentTarget;
+  setBusy(btn, true);
+  try {
+    const id = editingFollowUpId;
+    const note = document.getElementById("followUpNote").value;
+    const due = document.getElementById("followUpDue").value;
+    if (due) await scheduleFollowUp(id, due, note);
+    else {
+      const issues = await getIssues(); const issue = issues.find((i) => i.id === id);
+      if (!issue) throw new Error("Hội thoại đã bị xóa.");
+      issue.note = note; await saveIssues(issues);
+    }
+    document.getElementById("followUpCloseBtn").click();
+    await renderIssuesList();
+    showNotice("customers", due ? "Đã lưu note và giờ nhắc." : "Đã lưu note. Lịch hiện có được giữ nguyên.", "success");
+  } catch (error) { showNotice("customers", safeErrorMessage(error)); }
+  finally { setBusy(btn, false); }
+});
+document.getElementById("followUpNoteOnlyBtn").addEventListener("click", async (event) => {
+  const btn = event.currentTarget;
+  setBusy(btn, true);
+  try {
+    const issues = await getIssues();
+    const issue = issues.find((i) => i.id === editingFollowUpId);
+    if (!issue) throw new Error("Hội thoại đã bị xóa.");
+    issue.note = document.getElementById("followUpNote").value;
+    await saveIssues(issues);
+    showNotice("customers", "Đã lưu note, giữ nguyên lịch nhắc.", "success");
+  } catch (error) { showNotice("customers", safeErrorMessage(error)); }
+  finally { setBusy(btn, false); }
+});
+async function issueCommand(type, payload) {
+  const response = await chrome.runtime.sendMessage({ type, payload });
+  if (!response || response.error) throw new Error(response?.error || "Không kết nối được extension. Hãy mở lại side panel sau khi Reload.");
+  return response.data;
+}
+window.addEventListener("unhandledrejection", (event) => {
+  const tab = [...document.querySelectorAll(".tab-btn")].find((button) => button.classList.contains("active"));
+  showNotice(tab?.dataset.tab || "issues", safeErrorMessage(event.reason));
+});
 
 async function ensureCrispHostPermission() {
   const permission = { origins: [CRISP_HOST_PERMISSION] };
@@ -161,9 +243,11 @@ document.getElementById("summarizeBtn").addEventListener("click", async () => {
     // Chọn frame có textLength lớn nhất — đại diện cho nội dung hội thoại đầy đủ nhất
     const conversation = validResults.sort((a, b) => (b.textLength || 0) - (a.textLength || 0))[0];
 
-    if (!confirm(`Chuẩn bị gửi tối đa ${conversation.textLength || 0} ký tự từ hội thoại này tới OpenAI API sau khi che email/số điện thoại/token. Tiếp tục?`)) return;
+    const { aiProvider = "openai" } = await chrome.storage.local.get("aiProvider");
+    const providerLabel = aiProvider === "claude" ? "Claude" : "OpenAI";
+    if (!confirm(`Chuẩn bị gửi tối đa ${conversation.textLength || 0} ký tự từ hội thoại này tới ${providerLabel} API sau khi che email/số điện thoại/token. Tiếp tục?`)) return;
 
-    btn.textContent = "Đang tóm tắt (OpenAI)...";
+    btn.textContent = `Đang tóm tắt (${providerLabel})...`;
 
     const lang = document.getElementById("langSelect").value;
     const replyLang = document.getElementById("replyLangSelect").value;
@@ -230,7 +314,19 @@ function renderSummary(data, sourceUrl, debugInfo) {
   clearElement(actionsEl);
 
   const actions = [
-    { label: "Thêm conversation vào Issue Tracking", action: () => addIssue({ sourceLink: sourceUrl, title: data.summary.slice(0, 80) }) },
+    { label: "Theo dõi và đặt nhắc hội thoại", action: async () => {
+      try {
+        const result = await addIssue({ kind: "customer", sourceLink: sourceUrl, title: data.summary.slice(0, 80) });
+        [...document.querySelectorAll(".tab-btn")].find((button) => button.dataset.tab === "customers").click();
+        await openFollowUpEditor(result.issue);
+      } catch (error) { showNotice("summary", safeErrorMessage(error)); }
+    } },
+    { label: "Thêm vào Crisp Issue", action: async () => {
+      try {
+        await addIssue({ sourceLink: sourceUrl, title: data.summary.slice(0, 80) });
+        [...document.querySelectorAll(".tab-btn")].find((button) => button.dataset.tab === "issues").click();
+      } catch (error) { showNotice("summary", safeErrorMessage(error)); }
+    } },
     { label: `Soạn trả lời khách (${data.replyLang || "vi"})`, action: (evt) => draftReply(data, evt.currentTarget) },
   ];
 
@@ -331,9 +427,10 @@ async function draftReply(data, btn) {
   }
 }
 
-document.getElementById("copyReplyBtn").addEventListener("click", () => {
+document.getElementById("copyReplyBtn").addEventListener("click", async () => {
   const textarea = document.getElementById("replyDraftText");
-  navigator.clipboard.writeText(textarea.value);
+  try { await navigator.clipboard.writeText(textarea.value); }
+  catch (error) { showNotice("summary", safeErrorMessage(error)); return; }
   const btn = document.getElementById("copyReplyBtn");
   const original = btn.textContent;
   btn.textContent = "Đã copy";
@@ -370,10 +467,47 @@ document.getElementById("regenerateReplyBtn").addEventListener("click", async (e
 // ---------- TAB 2: Issue Tracking ----------
 
 document.getElementById("addCurrentBtn").addEventListener("click", async () => {
+  if (!await ensureCrispHostPermission()) {
+    showNotice("issues", "Bạn có thể dán link Crisp trong form Thêm thủ công nếu không cấp quyền đọc tab.");
+    return;
+  }
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  await addIssue({ sourceLink: tab.url, title: "(chưa có tiêu đề — sửa thủ công)" });
-  renderIssuesList();
-  showNotice("issues", "Đã thêm tab hiện tại vào danh sách theo dõi.", "success");
+  if (!tab?.url) throw new Error("Không đọc được link tab hiện tại. Hãy dán link Crisp vào form.");
+  const sourceLink = normalizeCrispUrl(tab.url);
+  await addIssue({ sourceLink, title: tab.title || "(chưa có tiêu đề — sửa thủ công)" });
+});
+
+document.getElementById("customerManualBtn").addEventListener("click", () => {
+  document.getElementById("customerForm").style.display = "block";
+  document.getElementById("customerLink").focus();
+});
+document.getElementById("customerCancelBtn").addEventListener("click", () => {
+  document.getElementById("customerForm").style.display = "none";
+  for (const id of ["customerLink", "customerTitle", "customerNote", "customerDue"]) document.getElementById(id).value = "";
+});
+document.getElementById("customerCurrentBtn").addEventListener("click", async () => {
+  if (!await ensureCrispHostPermission()) { showNotice("customers", "Hãy dán link Crisp bằng nút Thêm link khách."); return; }
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.url) throw new Error("Không đọc được link tab hiện tại.");
+  const result = await addIssue({ kind: "customer", sourceLink: normalizeCrispUrl(tab.url), title: tab.title || "Khách cần hỏi thăm" });
+  await openFollowUpEditor(result.issue);
+});
+document.getElementById("customerSaveBtn").addEventListener("click", async (event) => {
+  const btn = event.currentTarget;
+  setBusy(btn, true);
+  try {
+    const sourceLink = normalizeCrispUrl(document.getElementById("customerLink").value);
+    if (!sourceLink) throw new Error("Nhập link hội thoại Crisp của khách.");
+    const note = document.getElementById("customerNote").value;
+    const due = document.getElementById("customerDue").value;
+    if (due) SupportFollowUp.parseLocalInput(due);
+    const result = await addIssue({ kind: "customer", sourceLink, note, title: document.getElementById("customerTitle").value || "Khách cần hỏi thăm" });
+    if (due) await scheduleFollowUp(result.issue.id, due, note);
+    document.getElementById("customerCancelBtn").click();
+    if (result.duplicate && !due) await openFollowUpEditor(result.issue);
+    await renderIssuesList();
+  } catch (error) { showNotice("customers", safeErrorMessage(error)); }
+  finally { setBusy(btn, false); }
 });
 
 document.getElementById("syncAllBtn").addEventListener("click", async (e) => {
@@ -499,6 +633,7 @@ document.getElementById("manualCancelBtn").addEventListener("click", () => {
   document.getElementById("manualForm").style.display = "none";
   document.getElementById("manualCrispLink").value = "";
   document.getElementById("manualJiraLink").value = "";
+  document.getElementById("manualNote").value = "";
 });
 
 document.getElementById("manualSaveBtn").addEventListener("click", async () => {
@@ -539,10 +674,12 @@ document.getElementById("manualSaveBtn").addEventListener("click", async () => {
     if (error) {
       showNotice("issues", `Không tự lấy được tiêu đề: ${error}. Issue vẫn được lưu và có thể đồng bộ lại sau.`);
     }
-    await addIssue({ title, sourceLink, jiraLink });
+    const result = await addIssue({ title, sourceLink, jiraLink, note: document.getElementById("manualNote").value });
     document.getElementById("manualCancelBtn").click(); // reset form + ẩn
     renderIssuesList();
-    if (!error) showNotice("issues", "Đã lưu issue vào danh sách theo dõi.", "success");
+    if (!error) showNotice("issues", result.duplicate ? "Link đã có trong danh sách. Sửa note/lịch trên item hiện có." : "Đã lưu vào danh sách theo dõi.", "success");
+  } catch (error) {
+    showNotice("issues", safeErrorMessage(error));
   } finally {
     setBusy(btn, false);
     btn.textContent = originalLabel;
@@ -576,50 +713,31 @@ async function resolveIssueTitle({ sourceLink, jiraLink }) {
 }
 
 async function getIssues() {
-  // Dùng storage.local thay vì storage.sync — sync có giới hạn rất nhỏ
-  // (~8KB/item), rất dễ âm thầm lưu thất bại (không báo lỗi gì) khi danh
-  // sách issue lớn dần, gây mất dữ liệu như bạn gặp phải. storage.local có
-  // quota lớn hơn nhiều (mặc định 5MB, không giới hạn theo từng item) và vẫn
-  // BỀN VỮNG qua các lần tắt/mở trình duyệt — chỉ khác là không đồng bộ giữa
-  // các máy (điều này vốn đã không đáng tin cậy với sync do giới hạn trên).
-  const localResult = await chrome.storage.local.get("issues");
-  if (localResult.issues && localResult.issues.length > 0) return localResult.issues;
-
-  // MIGRATION: nếu đang có issue cũ lưu ở storage.sync (từ bản trước khi
-  // chuyển sang local) mà local chưa có gì, tự động chuyển dữ liệu qua để
-  // KHÔNG làm mất issue đã lưu trước đó.
-  try {
-    const syncResult = await chrome.storage.sync.get("issues");
-    if (syncResult.issues && syncResult.issues.length > 0) {
-      await chrome.storage.local.set({ issues: syncResult.issues });
-      return syncResult.issues;
-    }
-  } catch (e) {
-    /* ignore, không có gì để migrate */
-  }
-
-  return [];
+  const issues = await issueCommand("GET_ISSUES");
+  issueSnapshots.set(issues, structuredClone(issues));
+  return issues;
 }
 
 async function saveIssues(issues) {
-  await chrome.storage.local.set({ issues });
+  const original = issueSnapshots.get(issues);
+  if (!original) throw new Error("Thiếu snapshot để lưu an toàn.");
+  const changes = [];
+  for (const issue of issues) {
+    const before = original.find((i) => i.id === issue.id);
+    if (!before) continue;
+    const patch = {};
+    for (const key of Object.keys(issue)) if (JSON.stringify(issue[key]) !== JSON.stringify(before[key])) patch[key] = issue[key];
+    if (Object.keys(patch).length) changes.push({ id: issue.id, patch, jiraLink: before.jiraLink });
+  }
+  const removed = original.filter((i) => !issues.some((current) => current.id === i.id)).map((i) => i.id);
+  await issueCommand("PATCH_ISSUES", { changes, removed });
 }
 
 async function addIssue(partial) {
-  const issues = await getIssues();
-  issues.unshift({
-    id: crypto.randomUUID(),
-    title: cleanText(partial.title, 500) || "(chưa có tiêu đề)",
-    sourceLink: cleanText(partial.sourceLink, 2048),
-    jiraLink: cleanText(partial.jiraLink, 2048),
-    slackLink: cleanText(partial.slackLink, 2048),
-    status: partial.status || "todo", // todo | inprogress | done
-    reminderSent: false,
-    reportedToCustomer: false,
-    priority: partial.priority || false,
-    createdAt: Date.now(),
-  });
-  await saveIssues(issues);
+  const result = await issueCommand("ADD_ISSUE", partial);
+  await renderIssuesList();
+  showNotice(partial.kind === "customer" ? "customers" : "issues", result.duplicate ? "Link đã được theo dõi trong mục này." : "Đã lưu vào danh sách theo dõi.", "success");
+  return result;
 }
 
 // Tính số ngày đã mở kể từ khi issue được tạo trên Jira (jiraCreatedAt).
@@ -662,7 +780,7 @@ function buildIssueCard(issue) {
   const badge = document.createElement("span");
   badge.className = `status-badge ${statusClass}`;
   badge.textContent = statusLabel;
-  controls.appendChild(badge);
+  if (issue.jiraLink) controls.appendChild(badge);
 
   const priorityLabel = document.createElement("label");
   priorityLabel.className = "check-control";
@@ -696,6 +814,12 @@ function buildIssueCard(issue) {
   }
   meta.append(" · ", createSmallButton("Sửa tiêu đề", "edit-title", issue.id));
   card.appendChild(meta);
+  if (issue.note) {
+    const note = document.createElement("div");
+    note.className = "follow-note";
+    note.textContent = cleanText(issue.note, 2000);
+    card.appendChild(note);
+  }
 
   if (ageDays !== null && Number.isFinite(ageDays)) {
     const age = document.createElement("div");
@@ -735,11 +859,81 @@ function buildIssueCard(issue) {
   return card;
 }
 
+function buildCustomerCard(customer) {
+  const card = document.createElement("div"); card.className = "issue-card customer-card";
+  const title = document.createElement("strong"); title.className = "issue-title"; title.textContent = cleanText(customer.title, 500);
+  card.appendChild(title);
+  const meta = document.createElement("div"); meta.className = "meta";
+  meta.appendChild(createExternalLink("Mở hội thoại Crisp", customer.sourceLink)); card.appendChild(meta);
+  if (customer.note) {
+    const note = document.createElement("div"); note.className = "follow-note"; note.textContent = cleanText(customer.note, 2000); card.appendChild(note);
+  }
+  const f = customer.followUp;
+  if (f) {
+    const schedule = document.createElement("div"); schedule.className = "follow-schedule";
+    const formatted = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short", timeZone: f.timeZone || followTimeZone }).format(new Date(f.dueAt));
+    schedule.textContent = f.state === "completed" ? `Đã hoàn tất follow up · ${formatted}` : f.state === "cancelled" ? "Đã hủy lịch nhắc" : `${f.dueAt <= Date.now() ? "Quá hạn" : "Nhắc vào"}: ${formatted} (${f.timeZone || followTimeZone})`;
+    card.appendChild(schedule);
+    if (f.lastError) { const error = document.createElement("div"); error.className = "issue-error"; error.textContent = `Chưa gửi được thông báo: ${cleanText(f.lastError, 500)}`; card.appendChild(error); }
+  }
+  const actions = document.createElement("div"); actions.className = "follow-actions";
+  const buttons = [["Note / Lịch nhắc", "edit-follow-up"], ["Sửa tên", "customer-title"], ["Sửa link", "customer-source"]];
+  if (f && ["scheduled", "due"].includes(f.state)) buttons.push(["Hoãn 1 giờ", "snooze-follow-up"], ["Hủy lịch", "cancel-follow-up"]);
+  if (f?.state !== "completed") buttons.push(["Hoàn tất follow up", "complete-follow-up"]);
+  buttons.push(["Xóa", "remove-customer"]);
+  for (const [label, action] of buttons) {
+    const button = createSmallButton(label, action, customer.id);
+    button.addEventListener("click", async () => {
+      setBusy(button, true);
+      try {
+        const all = await getIssues(); const current = all.find((i) => i.id === customer.id && i.kind === "customer");
+        if (!current) throw new Error("Khách follow up đã bị xóa.");
+        if (action === "edit-follow-up") await openFollowUpEditor(current);
+        else if (action === "snooze-follow-up") await scheduleFollowUp(current.id, SupportFollowUp.localInput(Date.now() + 3_600_000), current.note || "");
+        else if (["complete-follow-up", "cancel-follow-up"].includes(action)) await issueCommand("SET_FOLLOW_UP", { id: current.id, action: action === "complete-follow-up" ? "complete" : "cancel" });
+        else {
+          if (action === "remove-customer") all.splice(all.indexOf(current), 1);
+          else {
+            const value = prompt(action === "customer-title" ? "Tên khách / Tiêu đề:" : "Link hội thoại Crisp:", action === "customer-title" ? current.title : current.sourceLink);
+            if (value === null) return;
+            if (action === "customer-title") current.title = cleanText(value, 500) || "Khách cần hỏi thăm";
+            else { current.sourceLink = normalizeCrispUrl(value); if (!current.sourceLink) throw new Error("Cần link Crisp cho khách follow up."); }
+          }
+          await saveIssues(all);
+        }
+        await renderIssuesList();
+      } catch (error) { showNotice("customers", safeErrorMessage(error)); }
+      finally { setBusy(button, false); }
+    });
+    actions.appendChild(button);
+  }
+  card.appendChild(actions);
+  return card;
+}
+
+function renderCustomersList(customers) {
+  const list = document.getElementById("customersList"); clearElement(list);
+  document.getElementById("customersCount").textContent = String(customers.filter((i) => i.followUp?.state !== "completed").length);
+  if (!customers.length) { const empty = document.createElement("div"); empty.className = "empty"; empty.textContent = "Chưa có khách cần hỏi thăm. Thêm link Crisp và note để bắt đầu."; list.appendChild(empty); return; }
+  const labels = { overdue: "Quá hạn", today: "Hôm nay", upcoming: "Sắp tới", unscheduled: "Chưa đặt lịch", completed: "Hoàn tất" };
+  for (const [key, label] of Object.entries(labels)) {
+    const group = customers.filter((i) => SupportFollowUp.group(i) === key).sort((a, b) => (a.followUp?.dueAt || 0) - (b.followUp?.dueAt || 0));
+    if (!group.length) continue;
+    const section = document.createElement(key === "completed" ? "details" : "section");
+    const heading = document.createElement(key === "completed" ? "summary" : "h3"); heading.className = "issue-section-heading"; heading.textContent = `${label} (${group.length})`;
+    section.appendChild(heading); group.forEach((i) => section.appendChild(buildCustomerCard(i))); list.appendChild(section);
+  }
+}
+
 // CHỈ đọc từ storage.local và render DOM — không gọi Jira API. Dùng cho mọi
 // thao tác cục bộ (tick priority/đã báo khách, xoá, sửa tiêu đề, link jira
 // thủ công) để không phải chờ đồng bộ lại toàn bộ issue mỗi lần bấm.
 async function renderIssuesList() {
-  const issues = await getIssues();
+  const generation = ++issuesRenderGeneration;
+  const all = await getIssues();
+  if (generation !== issuesRenderGeneration) return;
+  renderCustomersList(all.filter((i) => i.kind === "customer"));
+  const issues = all.filter((i) => i.kind === "issue");
   const list = document.getElementById("issuesList");
   clearElement(list);
   const activeCount = issues.filter((issue) => !issue.reportedToCustomer).length;
@@ -755,41 +949,21 @@ async function renderIssuesList() {
     return;
   }
 
-  // Issue đã báo khách coi như đã xong việc — đẩy hết xuống cuối vào 1 khu
-  // riêng (thu gọn mặc định) để danh sách chính chỉ còn việc đang cần xử lý.
-  const activeIssues = issues.filter((i) => !i.reportedToCustomer);
-  const reportedIssues = issues.filter((i) => i.reportedToCustomer);
-
-  // Trong nhóm đang xử lý: tách tiếp issue ưu tiên lên trên. Giữ nguyên thứ tự
-  // tương đối trong từng nhóm (không sort lại theo tiêu chí khác).
-  const priorityIssues = activeIssues.filter((i) => i.priority);
-  const otherIssues = activeIssues.filter((i) => !i.priority);
-
-  if (priorityIssues.length > 0) {
-    const heading = document.createElement("div");
+  const labels = { priority: "Ưu tiên", active: "Đang xử lý", completed: "Đã báo khách" };
+  for (const [key, label] of Object.entries(labels)) {
+    const group = issues.filter((i) => (i.reportedToCustomer ? "completed" : i.priority ? "priority" : "active") === key);
+    if (!group.length) continue;
+    group.sort((a, b) => Number(Boolean(b.priority)) - Number(Boolean(a.priority)) || (a.followUp?.dueAt || 0) - (b.followUp?.dueAt || 0));
+    const container = key === "completed" ? document.createElement("details") : document.createElement("section");
+    container.className = key === "completed" ? "reported-section" : "follow-group";
+    const heading = document.createElement(key === "completed" ? "summary" : "h3");
     heading.className = "issue-section-heading";
-    heading.textContent = `Ưu tiên (${priorityIssues.length})`;
-    list.appendChild(heading);
-    priorityIssues.forEach((issue) => list.appendChild(buildIssueCard(issue)));
+    heading.textContent = `${label} (${group.length})`;
+    container.appendChild(heading);
+    group.forEach((issue) => container.appendChild(buildIssueCard(issue)));
+    list.appendChild(container);
   }
 
-  if (otherIssues.length > 0) {
-    const heading = document.createElement("div");
-    heading.className = "issue-section-heading";
-    heading.textContent = `Đang xử lý (${otherIssues.length})`;
-    list.appendChild(heading);
-    otherIssues.forEach((issue) => list.appendChild(buildIssueCard(issue)));
-  }
-
-  if (reportedIssues.length > 0) {
-    const details = document.createElement("details");
-    details.className = "reported-section";
-    const summary = document.createElement("summary");
-    summary.textContent = `Đã báo khách (${reportedIssues.length})`;
-    details.appendChild(summary);
-    reportedIssues.forEach((issue) => details.appendChild(buildIssueCard(issue)));
-    list.appendChild(details);
-  }
 
   list.querySelectorAll(".resync-issue").forEach((b) =>
     b.addEventListener("click", async (e) => {
@@ -839,7 +1013,9 @@ async function renderIssuesList() {
 
   list.querySelectorAll(".remove-issue").forEach((b) =>
     b.addEventListener("click", async (e) => {
-      const issues = (await getIssues()).filter((i) => i.id !== e.target.dataset.id);
+      const issues = await getIssues();
+      const index = issues.findIndex((i) => i.id === e.currentTarget.dataset.id);
+      if (index !== -1) issues.splice(index, 1);
       await saveIssues(issues);
       renderIssuesList();
     })
@@ -922,7 +1098,7 @@ async function renderIssuesList() {
 // Giới hạn số request Jira đồng thời để giảm nguy cơ rate limit.
 async function syncJiraStatuses() {
   const issues = await getIssues();
-  const pending = issues.filter((issue) => issue.jiraLink);
+  const pending = issues.filter((issue) => issue.kind === "issue" && issue.jiraLink);
   let cursor = 0;
   async function worker() {
     while (cursor < pending.length) {
@@ -949,4 +1125,13 @@ async function syncJiraStatuses() {
   await renderIssuesList();
 }
 
-renderIssuesList();
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local") return;
+  if (changes.issues) renderIssuesList().catch((error) => showNotice("issues", safeErrorMessage(error)));
+  if (changes.desktopReminders) refreshReminderPermission().catch(console.error);
+});
+chrome.permissions.onAdded.addListener(() => refreshReminderPermission().catch(console.error));
+chrome.permissions.onRemoved.addListener(() => refreshReminderPermission().catch(console.error));
+setInterval(() => renderIssuesList().catch(console.error), 60_000);
+refreshReminderPermission().catch(console.error);
+renderIssuesList().catch((error) => showNotice("issues", safeErrorMessage(error)));

@@ -62,7 +62,7 @@ body {
 
 .tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
   margin: 0 12px 10px;
   padding: 4px;
@@ -165,6 +165,7 @@ body {
 
 select,
 input[type="text"],
+input[type="datetime-local"],
 textarea {
   width: 100%;
   min-height: 38px;
@@ -180,6 +181,13 @@ select,
 input[type="text"] {
   padding: 7px 10px;
 }
+
+input[type="datetime-local"] { padding: 7px 10px; }
+.reminder-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; color: var(--text-secondary); font-size: 11px; }
+.follow-note { margin-top: 10px; padding: 9px; border-radius: var(--radius-control); background: var(--bg-subtle); white-space: pre-wrap; overflow-wrap: anywhere; }
+.follow-schedule { margin-top: 8px; color: var(--accent); font-size: 11px; font-weight: 650; }
+.follow-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.follow-group { margin-bottom: 16px; }
 
 textarea {
   padding: 10px 11px;

@@ -131,7 +131,8 @@ label {
   font-weight: 680;
 }
 
-input {
+input,
+select {
   width: 100%;
   min-height: 42px;
   padding: 9px 11px;
@@ -143,14 +144,30 @@ input {
   transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
-input:hover {
+input:hover,
+select:hover {
   border-color: #b8bfcc;
 }
 
-input:focus {
+input:focus,
+select:focus {
   border-color: var(--focus-ring);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus-ring) 15%, transparent);
   outline: none;
+}
+
+.provider-settings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--bg-canvas);
+}
+
+.provider-settings[hidden] {
+  display: none;
 }
 
 .secret-field {
@@ -248,6 +265,10 @@ input:focus {
   }
 
   .settings-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .provider-settings {
     grid-template-columns: 1fr;
   }
 

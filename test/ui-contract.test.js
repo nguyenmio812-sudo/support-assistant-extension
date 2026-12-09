@@ -24,15 +24,25 @@ test("all static element IDs used by options logic remain in the HTML", () => {
 });
 
 test("configuration storage keys remain stable", () => {
-  for (const key of ["openaiApiKey", "openaiModel", "jiraBaseUrl", "jiraEmail", "jiraApiToken", "jiraProjectKey"]) {
+  for (const key of ["aiProvider", "openaiApiKey", "openaiModel", "claudeApiKey", "claudeModel", "jiraBaseUrl", "jiraEmail", "jiraApiToken", "jiraProjectKey"]) {
     assert.match(backgroundJs, new RegExp(key));
     assert.match(optionsJs, new RegExp(key));
   }
 });
 
+test("settings expose both supported AI providers and current model selectors", () => {
+  for (const value of ["openai", "claude"]) assert.match(optionsHtml, new RegExp(`value="${value}"`));
+  for (const id of ["aiProvider", "openaiApiKey", "openaiModel", "claudeApiKey", "claudeModel"]) {
+    assert.match(optionsHtml, new RegExp(`id="${id}"`));
+  }
+  assert.equal(manifest.host_permissions.includes("https://api.openai.com/*"), true);
+  assert.equal(manifest.host_permissions.includes("https://api.anthropic.com/*"), true);
+});
+
 test("issue data fields remain stable", () => {
+  const issueStore = fs.readFileSync("issue-store.js", "utf8");
   for (const key of ["id", "title", "sourceLink", "jiraLink", "slackLink", "status", "reminderSent", "reportedToCustomer", "priority", "createdAt"]) {
-    assert.match(sidepanelJs, new RegExp(`${key}:`));
+    assert.match(issueStore, new RegExp(`${key}:`));
   }
 });
 
@@ -70,5 +80,5 @@ test("Crisp access is requested as an optional host permission", () => {
   assert.equal(manifest.host_permissions.includes("https://*.crisp.chat/*"), false);
   assert.equal(manifest.optional_host_permissions.includes("https://*.crisp.chat/*"), true);
   assert.match(sidepanelJs, /chrome\.permissions\.request/);
-  assert.doesNotMatch(sidepanelJs, /chrome\.permissions\.contains/);
+  assert.match(sidepanelJs, /permissions: \["notifications"\]/);
 });
