@@ -4,7 +4,33 @@
   root.SupportAssistantCommon = api;
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   const PRIORITIES = new Set(["P1", "P2", "P3", "P4"]);
-  const DEFAULT_OPENAI_MODEL = "gpt-5-mini";
+  const DEFAULT_AI_PROVIDER = "openai";
+  const AI_MODEL_OPTIONS = Object.freeze({
+    openai: Object.freeze([
+      Object.freeze({ value: "gpt-6.1-terra", label: "GPT-6.1 Terra (khuyến nghị)" }),
+      Object.freeze({ value: "gpt-6-luna", label: "GPT-6 Luna (tiết kiệm)" }),
+      Object.freeze({ value: "gpt-6.2-sol", label: "GPT-6.2 Sol (chất lượng cao)" }),
+    ]),
+    claude: Object.freeze([
+      Object.freeze({ value: "claude-sonnet-5-5", label: "Claude Sonnet 5.5 (khuyến nghị)" }),
+      Object.freeze({ value: "claude-haiku-5-5", label: "Claude Haiku 5.5 (tiết kiệm)" }),
+      Object.freeze({ value: "claude-opus-5-5", label: "Claude Opus 5.5 (chất lượng cao)" }),
+    ]),
+  });
+  const DEFAULT_OPENAI_MODEL = AI_MODEL_OPTIONS.openai[0].value;
+  const DEFAULT_CLAUDE_MODEL = AI_MODEL_OPTIONS.claude[0].value;
+
+  function normalizeAIProvider(value) {
+    return value === "claude" ? "claude" : DEFAULT_AI_PROVIDER;
+  }
+
+  function normalizeAIModel(provider, value) {
+    const normalizedProvider = normalizeAIProvider(provider);
+    const model = cleanText(value, 100);
+    const allowed = AI_MODEL_OPTIONS[normalizedProvider].map((option) => option.value);
+    if (allowed.includes(model)) return model;
+    return normalizedProvider === "claude" ? DEFAULT_CLAUDE_MODEL : DEFAULT_OPENAI_MODEL;
+  }
 
   function cleanText(value, maxLength = 500) {
     return String(value ?? "").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trim().slice(0, maxLength);
@@ -65,7 +91,6 @@
     }
     url.username = "";
     url.password = "";
-    url.hash = "";
     return url.toString();
   }
 
@@ -93,7 +118,8 @@
   }
 
   return {
-    DEFAULT_OPENAI_MODEL, cleanText, normalizeHttpsOrigin, normalizeJiraBaseUrl,
+    DEFAULT_AI_PROVIDER, DEFAULT_OPENAI_MODEL, DEFAULT_CLAUDE_MODEL, AI_MODEL_OPTIONS,
+    normalizeAIProvider, normalizeAIModel, cleanText, normalizeHttpsOrigin, normalizeJiraBaseUrl,
     normalizeJiraProjectKey, extractJiraIssueKey, normalizeJiraIssueUrl,
     normalizeCrispUrl, validateSummary, redactSensitiveText, safeErrorMessage,
   };

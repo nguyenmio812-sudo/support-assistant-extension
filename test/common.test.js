@@ -25,6 +25,7 @@ test("normalizes and binds issue links to the configured tenant", () => {
 test("allows only HTTPS Crisp links", () => {
   assert.match(common.normalizeCrispUrl("https://app.crisp.chat/website/a/inbox"), /^https:\/\/app\.crisp\.chat\//);
   assert.throws(() => common.normalizeCrispUrl("https://example.com"), /crisp\.chat/);
+  assert.equal(common.normalizeCrispUrl("https://app.crisp.chat/website/a/inbox#session_123"), "https://app.crisp.chat/website/a/inbox#session_123");
 });
 
 test("validates and bounds AI summary output", () => {
@@ -40,4 +41,13 @@ test("redacts common sensitive values", () => {
   assert.equal(text.includes("me@example.com"), false);
   assert.equal(text.includes("912 345 678"), false);
   assert.equal(text.includes(syntheticKey), false);
+});
+
+test("normalizes AI provider and replaces retired or unknown models", () => {
+  assert.equal(common.normalizeAIProvider("claude"), "claude");
+  assert.equal(common.normalizeAIProvider("unknown"), "openai");
+  assert.equal(common.normalizeAIModel("openai", "gpt-6-luna"), "gpt-6-luna");
+  assert.equal(common.normalizeAIModel("openai", "gpt-5-mini"), common.DEFAULT_OPENAI_MODEL);
+  assert.equal(common.normalizeAIModel("claude", "claude-sonnet-5-5"), "claude-sonnet-5-5");
+  assert.equal(common.normalizeAIModel("claude", "claude-old"), common.DEFAULT_CLAUDE_MODEL);
 });

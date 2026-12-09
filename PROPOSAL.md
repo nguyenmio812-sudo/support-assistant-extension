@@ -24,7 +24,7 @@ Agent đang mất thời gian vì:
 │        │                     │
 │  ┌─────▼─────┐               │
 │  │ Background │               │
-│  │ Service    │───────────────┼──► OpenAI Responses API (tóm tắt/tag/priority/dịch)
+│  │ Service    │───────────────┼──► OpenAI/Claude API (tóm tắt/tag/priority/dịch)
 │  │ Worker     │───────────────┼──► Jira REST API (tạo/link/lấy status issue)
 │  └───────────┘───────────────┼──► Slack API (đọc trạng thái, gửi reminder)
 └─────────────────────────────┘
@@ -40,7 +40,7 @@ Agent đang mất thời gian vì:
 
 ### 3.1 Đọc & tóm tắt hội thoại (nút "Tóm tắt")
 - Content script trích xuất toàn bộ tin nhắn của conversation đang mở trên Crisp (dùng Crisp API `list_website_conversation_messages` nếu có OAuth, ưu tiên hơn scrape DOM vì bền hơn khi Crisp đổi UI).
-- Gửi qua background worker → gọi OpenAI Responses API với JSON schema để tóm tắt theo prompt chuẩn hoá.
+- Gửi qua background worker → gọi OpenAI Responses API hoặc Claude Messages API với JSON schema để tóm tắt theo prompt chuẩn hoá.
 - Hiển thị tóm tắt + 3 nút hành động gợi ý (giống ảnh: "Highlight excerpts", "Clarify key concepts", trong case của bạn có thể là "Tạo issue Jira", "Trả lời khách", "Đánh dấu ưu tiên").
 
 ### 3.2 Chọn ngôn ngữ chat
@@ -77,7 +77,7 @@ UI dạng list, mỗi row = 1 issue đang theo dõi, gồm:
 ## 5. Đề xuất tech stack
 - **Extension:** Manifest V3, Side Panel API, vanilla JS hoặc React nhẹ (nếu team quen React, dùng Vite + CRXJS để build nhanh).
 - **Backend (khuyến nghị, không bắt buộc ở MVP):** Cloudflare Workers + KV/D1, hoặc Supabase — dùng để: lưu issue-tracking dùng chung, proxy gọi OpenAI/Jira/Slack an toàn, nhận webhook Jira.
-- **AI:** OpenAI Responses API; model cấu hình trong Settings, mặc định `gpt-5-mini` ở Giai đoạn 1.
+- **AI:** OpenAI Responses API hoặc Claude Messages API; provider/model cấu hình trong Settings, mặc định `gpt-6.1-terra` hoặc `claude-sonnet-5-5`.
 
 ## 6. Roadmap đề xuất
 | Phase | Nội dung | Thời gian ước tính |
@@ -94,4 +94,4 @@ UI dạng list, mỗi row = 1 issue đang theo dõi, gồm:
 
 ---
 
-Scaffold Giai đoạn 1 gồm manifest, side panel, content script đọc Crisp và background worker gọi OpenAI/Jira. Bản này vẫn cần backend proxy trước khi rollout production cho cả team.
+Scaffold Giai đoạn 1 gồm manifest, side panel, content script đọc Crisp và background worker gọi AI/Jira. Bản này vẫn cần backend proxy trước khi rollout production cho cả team.
